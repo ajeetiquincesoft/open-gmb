@@ -170,11 +170,26 @@ export interface ListLocationsResponse {
   totalSize?: number;
 }
 
-/** v4 `StarRating` enum as Google sends it. The client layer maps it to 1-5 / null; see reviews.ts. */
+/** v4.9 `StarRating` enum, used by the mock and fixtures. The client layer maps it to 1-5 / null; see reviews.ts. */
 export type GoogleStarRatingEnum =
   "STAR_RATING_UNSPECIFIED" | "ONE" | "TWO" | "THREE" | "FOUR" | "FIVE";
 
-/** v4 Review exactly as the API sends it (starRating is still the enum). Fixtures use this shape. */
+/** Business Profile Reviews API v1alpha Review as the API sends it. reviews.ts maps it to `GoogleReview`. */
+export interface RawReviewV1alpha {
+  /** `locations/{l}/reviews/{r}`: no account, but the same location and review ids as v4.9. */
+  name: string;
+  reviewId: string;
+  /** There is no isAnonymous any more. */
+  reviewer?: { displayName?: string; profilePhotoUri?: string };
+  /** 1 to 5. */
+  starRating?: number;
+  comment?: string;
+  createTime: string;
+  updateTime: string;
+  reviewReply?: RawGoogleReview["reviewReply"] & { name?: string };
+}
+
+/** v4.9 Review shape (starRating is the enum). The mock client and the recorded fixtures use it; the live client no longer does. */
 export interface RawGoogleReview {
   /** `accounts/{a}/locations/{l}/reviews/{r}` */
   name: string;
@@ -558,7 +573,7 @@ export interface GoogleClient {
     pageToken?: string;
   }): Promise<ListAttributeMetadataResponse>;
   /**
-   * v4 accounts.locations.reviews.list. `accountName` is `accounts/{a}`, `locationId` is
+   * Reviews API v1alpha locations.reviews.list. `accountName` only builds the review names we store. `accountName` is `accounts/{a}`, `locationId` is
    * `locations/{l}`. Newest-updated first (Google's default order).
    */
   listReviews(
@@ -566,14 +581,14 @@ export interface GoogleClient {
     locationId: string,
     opts?: { pageToken?: string; pageSize?: number },
   ): Promise<ListReviewsResponse>;
-  /** v4 reviews.get; `reviewName` is `accounts/{a}/locations/{l}/reviews/{r}`. */
+  /** Reviews API v1alpha reviews.get; `reviewName` is `accounts/{a}/locations/{l}/reviews/{r}`. */
   getReview(reviewName: string): Promise<GoogleReview>;
-  /** v4 reviews.updateReply (PUT .../reply). Called only from reviews/publish.ts. Returns the stored reply. */
+  /** Reviews API v1alpha reviews.updateReply (PATCH .../reply). Called only from reviews/publish.ts. Returns the stored reply. */
   updateReply(
     reviewName: string,
     comment: string,
   ): Promise<{ comment: string; updateTime: string }>;
-  /** v4 reviews.deleteReply (DELETE .../reply). Called only from reviews/publish.ts. */
+  /** Reviews API v1alpha reviews.deleteReply (DELETE .../reply). Called only from reviews/publish.ts. */
   deleteReply(reviewName: string): Promise<void>;
   /**
    * v4 localPosts.create (POST .../localPosts). `parent` is `accounts/{a}/locations/{l}`. Called only

@@ -5,6 +5,9 @@ import { aiBlockText } from "./ai-block-text";
 
 const es: Messages = {
   common: {
+    legal: "Legal",
+    privacy: "Política de privacidad",
+    terms: "Términos del servicio",
     or: "o",
     saving: "Guardando…",
     saved: "Guardado.",

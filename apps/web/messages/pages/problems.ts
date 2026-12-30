@@ -28,6 +28,7 @@ export default namespace({
       profileNotFound:
         "Google says it cannot find this profile. Check that it still exists on Google, is verified, and that the connected Google account can still manage it.",
       fetchFailed: "We could not load reviews from Google this time.",
+      apiDisabled: "Reviews cannot load because the Business Profile Reviews API is turned off in this server's Google Cloud project. Turn it on in Google Cloud, wait a few minutes, then try again.",
       badPayload: "We could not read the details of this change, so nothing was sent.",
       uploadExpired: "The uploaded file expired before it was sent. Upload it again.",
       guardrail: "Blocked by the safety checks: {rules}.",
@@ -91,6 +92,7 @@ export default namespace({
       profileNotFound:
         "Google के अनुसार यह प्रोफ़ाइल नहीं मिल रही। जाँचें कि वह Google पर अब भी मौजूद है, सत्यापित है, और जुड़ा हुआ Google खाता उसे अब भी प्रबंधित कर सकता है।",
       fetchFailed: "इस बार हम Google से समीक्षाएँ लोड नहीं कर सके।",
+      apiDisabled: "समीक्षाएँ लोड नहीं हो सकतीं क्योंकि इस सर्वर के Google Cloud प्रोजेक्ट में Business Profile Reviews API बंद है। उसे Google Cloud में चालू करें, कुछ मिनट रुकें, फिर दोबारा कोशिश करें।",
       badPayload: "हम इस बदलाव का ब्योरा पढ़ नहीं सके, इसलिए कुछ नहीं भेजा गया।",
       uploadExpired: "अपलोड की गई फ़ाइल भेजे जाने से पहले ख़त्म हो गई। उसे फिर अपलोड करें।",
       guardrail: "सुरक्षा जाँच ने रोका: {rules}।",
@@ -154,6 +156,7 @@ export default namespace({
       profileNotFound:
         "Google dice que no encuentra este perfil. Comprueba que siga existiendo en Google, que esté verificado y que la cuenta de Google conectada aún pueda gestionarlo.",
       fetchFailed: "Esta vez no pudimos cargar las reseñas de Google.",
+      apiDisabled: "No se pueden cargar las reseñas porque la API Business Profile Reviews está desactivada en el proyecto de Google Cloud de este servidor. Actívala en Google Cloud, espera unos minutos y vuelve a intentarlo.",
       badPayload: "No pudimos leer los detalles de este cambio, así que no se envió nada.",
       uploadExpired: "El archivo subido caducó antes de enviarse. Súbelo de nuevo.",
       guardrail: "Bloqueado por las comprobaciones de seguridad: {rules}.",

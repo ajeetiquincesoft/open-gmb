@@ -119,61 +119,57 @@ describe("LiveGoogleClient reviews (fake fetch, no network)", () => {
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
   const rname = `${A1}/${L1}/reviews/r1`;
 
-  it("listReviews: v4 host, parent path, pageSize/pageToken, maps ratings, tolerates empty", async () => {
+  const v1name = `${L1}/reviews/r1`; // what the Reviews API sends: no account
+
+  it("listReviews: Reviews API host, location parent, pageSize/pageToken, maps to our review shape, tolerates empty", async () => {
     const { c, seen } = build(() =>
       json(200, {
         reviews: [
-          { name: rname, reviewId: "r1", starRating: "THREE", createTime: "t", updateTime: "t" },
-          {
-            name: rname + "2",
-            reviewId: "r2",
-            starRating: "STAR_RATING_UNSPECIFIED",
-            createTime: "t",
-            updateTime: "t",
-          },
+          { name: v1name, reviewId: "r1", starRating: 3, reviewer: { displayName: "Ann", profilePhotoUri: "https://p.test/a" }, createTime: "t", updateTime: "t" },
+          { name: v1name + "2", reviewId: "r2", reviewer: { displayName: "A Google User" }, createTime: "t", updateTime: "t" },
+          { name: v1name + "3", reviewId: "r3", starRating: 9, createTime: "t", updateTime: "t" },
         ],
-        totalReviewCount: 2,
+        totalSize: 3,
         nextPageToken: "n",
       }),
     );
     const r = await c.listReviews(A1, L1, { pageSize: 50, pageToken: "p" });
-    expect(r.reviews.map((x) => x.starRating)).toEqual([3, null]);
-    expect(r.nextPageToken).toBe("n");
+    // The stored key keeps its account, so reviews imported through v4.9 are updated, not duplicated.
+    expect(r.reviews.map((x) => x.name)).toEqual([rname, rname + "2", rname + "3"]);
+    expect(r.reviews.map((x) => x.starRating)).toEqual([3, null, null]);
+    expect(r.reviews.map((x) => x.reviewer)).toEqual([
+      { displayName: "Ann", profilePhotoUrl: "https://p.test/a", isAnonymous: false },
+      { displayName: "A Google User", isAnonymous: true },
+      { isAnonymous: true },
+    ]);
+    expect([r.totalReviewCount, r.nextPageToken]).toEqual([3, "n"]);
     const u = seen[0]!.url;
-    expect(u.origin + u.pathname).toBe(`${REVIEWS_BASE}/${A1}/${L1}/reviews`);
-    expect(REVIEWS_BASE).toBe("https://mybusiness.googleapis.com/v4");
+    expect(u.origin + u.pathname).toBe(`https://businessprofilereviews.googleapis.com/v1alpha/${L1}/reviews`);
+    expect(REVIEWS_BASE).toBe("https://businessprofilereviews.googleapis.com/v1alpha");
     expect(seen[0]!.init.method).toBe("GET");
     expect([u.searchParams.get("pageSize"), u.searchParams.get("pageToken")]).toEqual(["50", "p"]);
     const empty = build(() => json(200, {}));
-    expect((await empty.c.listReviews(A1, L1)).reviews).toEqual([]);
+    expect(await empty.c.listReviews(A1, L1)).toEqual({ reviews: [] });
   });
 
-  it("getReview: GET v4/{name}; updateReply: PUT .../reply with {comment}; deleteReply: DELETE .../reply", async () => {
+  it("getReview: GET {name}; updateReply: PATCH .../reply with {comment}; deleteReply: DELETE .../reply, all without the account", async () => {
     const { c, seen } = build((s) =>
       s.init.method === "DELETE"
-        ? new Response(null, { status: 200 })
-        : s.init.method === "PUT"
-          ? json(200, { comment: "hi", updateTime: "t" })
-          : json(200, {
-              name: rname,
-              reviewId: "r1",
-              starRating: "FIVE",
-              createTime: "t",
-              updateTime: "t",
-            }),
+        ? json(200, {})
+        : s.init.method === "PATCH"
+          ? json(200, { name: `${v1name}/reply`, comment: "hi", updateTime: "t" })
+          : json(200, { name: v1name, reviewId: "r1", starRating: 5, createTime: "t", updateTime: "t" }),
     );
-    expect((await c.getReview(rname)).starRating).toBe(5);
-    expect(await c.updateReply(rname, "hi")).toEqual({ comment: "hi", updateTime: "t" });
+    expect(await c.getReview(rname)).toMatchObject({ name: rname, starRating: 5 });
+    expect(await c.updateReply(rname, "hi")).toMatchObject({ comment: "hi", updateTime: "t" });
     await c.deleteReply(rname);
     expect(seen.map((s) => [s.init.method, s.url.pathname])).toEqual([
-      ["GET", `/v4/${rname}`],
-      ["PUT", `/v4/${rname}/reply`],
-      ["DELETE", `/v4/${rname}/reply`],
+      ["GET", `/v1alpha/${v1name}`],
+      ["PATCH", `/v1alpha/${v1name}/reply`],
+      ["DELETE", `/v1alpha/${v1name}/reply`],
     ]);
     expect(JSON.parse(String(seen[1]!.init.body))).toEqual({ comment: "hi" });
-    expect((seen[1]!.init.headers as Record<string, string>)["content-type"]).toBe(
-      "application/json",
-    );
+    expect((seen[1]!.init.headers as Record<string, string>)["content-type"]).toBe("application/json");
   });
 
   it("rejects names that could escape the path and maps API errors", async () => {

@@ -4,6 +4,9 @@ import { aiBlockText } from "./ai-block-text";
 
 const en = {
   common: {
+    legal: "Legal",
+    privacy: "Privacy Policy",
+    terms: "Terms of Service",
     or: "or",
     saving: "Saving…",
     saved: "Saved.",

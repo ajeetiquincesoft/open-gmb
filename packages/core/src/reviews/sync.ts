@@ -6,7 +6,7 @@ import type { GoogleReview, ListReviewsResponse } from "../google/client";
 import { createGoogleClient } from "../google/factory";
 import { enqueueJob } from "../jobs";
 import { googleAccessKept } from "../google/access-lost";
-import { isGoogleAccessLost, isGoogleNotFound, isGoogleRateLimit, googleRetryAfterMs } from "../google/errors";
+import { isGoogleAccessLost, isGoogleApiDisabled, isGoogleNotFound, isGoogleRateLimit, googleRetryAfterMs } from "../google/errors";
 import { orgStagger, rateLimitDelaySec } from "../google/rate-limit-retry";
 import { syncGooglePosts } from "../posts/google-sync";
 import { syncGoogleMedia } from "../media/google-sync";
@@ -357,6 +357,13 @@ async function processReviewSyncReviews(
     }
     if (isGoogleNotFound(e)) {
       await failReviewSync(db, syncId, "google_location_not_found");
+      return null;
+    }
+    // Retrying within minutes cannot help: someone must enable the API. The throttled client has already raised the operator alert.
+    // The schedule keeps trying, so reviews arrive by themselves once the API is on.
+    if (isGoogleApiDisabled(e)) {
+      console.warn(`[reviews.sync] sync ${syncId} failed: the Business Profile Reviews API (businessprofilereviews.googleapis.com) is not enabled in this server's Google Cloud project`);
+      await failReviewSync(db, syncId, "google_api_disabled");
       return null;
     }
     // OPS2: a rate limit the worker will re-queue must leave the sync pending; once re-queues are

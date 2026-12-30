@@ -8,7 +8,7 @@ import { enqueueScheduledReviewSyncs, processReviewMirror, processReviewSync, RE
 import { runNotificationRegistration } from "./notification-registration";
 import { makeKit } from "../testkit";
 import { GOOGLE_ACCESS_LOST_KIND, markGoogleAccessLost } from "./access-lost";
-import { GoogleApiError, isGoogleAccessLost, isGoogleNotFound } from "./errors";
+import { GoogleApiError, isGoogleAccessLost, isGoogleApiDisabled, isGoogleNotFound } from "./errors";
 import { createGoogleClient } from "./factory";
 import { MockGoogleClient } from "./mock-client";
 import { setGoogleOAuthOverrides } from "./oauth";
@@ -72,6 +72,15 @@ describe("error classification", () => {
     expect(isGoogleAccessLost(new GoogleApiError(404, {}))).toBe(false);
     expect(isGoogleAccessLost(new Error("x"))).toBe(false);
   });
+
+  it("tells a disabled API from an ordinary 403", () => {
+    const off = new GoogleApiError(403, { error: { status: "PERMISSION_DENIED", details: [{ reason: "SERVICE_DISABLED" }] } });
+    expect(isGoogleApiDisabled(off)).toBe(true);
+    expect(isGoogleApiDisabled(new Error("wrapped", { cause: off }))).toBe(true);
+    expect(isGoogleApiDisabled(new GoogleApiError(403, { error: { errors: [{ reason: "accessNotConfigured" }] } }))).toBe(true);
+    expect(isGoogleApiDisabled(new GoogleApiError(403, { error: { status: "PERMISSION_DENIED" } }))).toBe(false);
+    expect(isGoogleApiDisabled(new GoogleApiError(403, null))).toBe(false);
+  });
 });
 
 describe("reviews.sync with permanent Google failures", () => {
@@ -87,6 +96,23 @@ describe("reviews.sync with permanent Google failures", () => {
     const [l] = await db.select().from(locations).where(eq(locations.id, loc.row.id));
     expect(l!.status).toBe("active");
     expect(await lostAt()).toBeNull();
+  });
+
+  it("a disabled Google API settles failed google_api_disabled on the first attempt, and the schedule still retries the location", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { loc, syncId } = await pendingSync();
+    const off = Object.assign(Object.create(mock), {
+      listReviews: async () => {
+        throw new GoogleApiError(403, { error: { status: "PERMISSION_DENIED", details: [{ reason: "SERVICE_DISABLED" }] } });
+      },
+    }) as MockGoogleClient;
+    expect(await processReviewSync(db, syncId, { client: off, isFinalAttempt: false })).toBeNull();
+    expect(await syncRow(syncId)).toMatchObject({ status: "failed", error: "google_api_disabled" });
+    expect(await lostAt()).toBeNull();
+    await enqueueScheduledReviewSyncs(db, { orgIds: [org.orgId] });
+    const queued = await db.select().from(reviewSyncs).where(and(eq(reviewSyncs.locationId, loc.row.id), eq(reviewSyncs.status, "pending")));
+    expect(queued).toHaveLength(1);
+    vi.restoreAllMocks();
   });
 
   it("invalid_grant flags the connection, settles failed google_access_lost, does not throw, notifies owners once; the fan-out then skips it", async () => {

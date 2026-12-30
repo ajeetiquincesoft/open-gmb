@@ -30,9 +30,9 @@ import type {
   ListLocationsResponse,
   ListReviewsResponse,
   ListSearchKeywordsResponse,
-  RawGoogleReview,
+  RawReviewV1alpha,
 } from "./client";
-import { mapReview, parseReviewName } from "./reviews";
+import { mapReviewV1alpha, parseReviewName, reviewNameV1alpha } from "./reviews";
 
 /**
  * Source of truth: Google's public discovery documents, fetched 2026-10-12.
@@ -61,16 +61,17 @@ import { mapReview, parseReviewName } from "./reviews";
  *   attributes.list GET v1/attributes: parent=locations/{id} OR categoryName + regionCode (+ languageCode),
  *     showAll, pageSize (default 200), pageToken -> {attributeMetadata[], nextPageToken}
  *   ListAccountsResponse {accounts[], nextPageToken}; ListLocationsResponse {locations[], nextPageToken, totalSize}
- * Reviews are still v4 (fetched 2026-10-12 from developers.google.com/my-business/reference/rest/v4/...):
- *   https://mybusiness.googleapis.com/v4
- *   accounts.locations.reviews.list: GET v4/{parent=accounts/*\/locations/*}/reviews, query pageSize (max 50),
- *     pageToken, orderBy (rating | rating desc | updateTime desc, default updateTime desc);
- *     response {reviews[], averageRating, totalReviewCount, nextPageToken}
- *   reviews.get: GET v4/{name=accounts/*\/locations/*\/reviews/*}
- *   reviews.updateReply: PUT v4/{name}/reply, body ReviewReply {comment (max 4096 bytes)}, response ReviewReply
- *   reviews.deleteReply: DELETE v4/{name}/reply, empty response
- *   Review {name, reviewId, reviewer{displayName, profilePhotoUrl, isAnonymous}, starRating enum
- *     (STAR_RATING_UNSPECIFIED, ONE..FIVE), comment, createTime, updateTime, reviewReply{comment, updateTime}}
+ * Reviews: Business Profile Reviews API v1alpha (discovery document revision 20261216, fetched 2026-12-29 from
+ *   https://businessprofilereviews.googleapis.com/$discovery/rest?version=v1alpha). It replaces the v4.9 reviews methods. It is a
+ *   PRE-RELEASE: Google may change it with 30 days' notice (https://developers.google.com/my-business/content/api-versions).
+ *   locations.reviews.list: GET v1alpha/{parent=locations/*}/reviews, query pageSize (max 50), pageToken, orderBy
+ *     (rating | rating desc | updateTime desc, default updateTime desc); response {reviews[], totalSize, nextPageToken}
+ *   reviews.get: GET v1alpha/{name=locations/*\/reviews/*}
+ *   reviews.updateReply: PATCH v1alpha/{name=locations/*\/reviews/*\/reply}, body ReviewReply {comment}, response ReviewReply
+ *   reviews.deleteReply: DELETE v1alpha/{name=locations/*\/reviews/*\/reply}, empty response
+ *   Review {name, reviewId, reviewer{displayName, profilePhotoUri}, starRating 1-5, comment, createTime, updateTime,
+ *     reviewReply{name, comment, updateTime, reviewReplyState, policyViolation}}
+ * Local posts, media and food menus are still v4 on https://mybusiness.googleapis.com/v4.
  * Local posts (v4, fetched 2026-10-12 from developers.google.com/my-business/reference/rest/v4/...localPosts/...):
  *   localPosts.create: POST v4/{parent=accounts/*\/locations/*}/localPosts, body LocalPost, response LocalPost
  *   localPosts.patch: PATCH v4/{name=accounts/*\/locations/*\/localPosts/*}, query updateMask (FieldMask), body LocalPost
@@ -86,7 +87,9 @@ export const ACCOUNT_MANAGEMENT_BASE = "https://mybusinessaccountmanagement.goog
 export const BUSINESS_INFORMATION_BASE = "https://mybusinessbusinessinformation.googleapis.com/v1";
 export const DEFAULT_READ_MASK =
   "name,title,storeCode,languageCode,phoneNumbers,categories,storefrontAddress,websiteUri,regularHours,metadata";
-export const REVIEWS_BASE = "https://mybusiness.googleapis.com/v4";
+/** Local posts, media and food menus. */
+export const V4_BASE = "https://mybusiness.googleapis.com/v4";
+export const REVIEWS_BASE = "https://businessprofilereviews.googleapis.com/v1alpha";
 /** Media bytes: POST {base}/{dataRef.resourceName}?uploadType=media (config/media-limits.ts cites the source). */
 export const MEDIA_UPLOAD_BASE = MEDIA_LIMITS.upload.uploadBase;
 /**
@@ -169,8 +172,11 @@ function checkCategoryName(name: string) {
   }
 }
 
-function checkReviewName(name: string) {
-  if (!parseReviewName(name)) throw new CoreError("INVALID_INPUT", "Invalid review resource name");
+/** Checks a stored review name and returns its Reviews API URL. */
+function reviewUrl(name: string, suffix = "") {
+  const v1 = reviewNameV1alpha(name);
+  if (!v1) throw new CoreError("INVALID_INPUT", "Invalid review resource name");
+  return new URL(`${REVIEWS_BASE}/${v1}${suffix}`);
 }
 
 function checkLocationParent(name: string) {
@@ -394,14 +400,16 @@ export class LiveGoogleClient implements GoogleClient {
   ): Promise<ListReviewsResponse> {
     checkName("accounts", accountName);
     checkName("locations", locationId);
-    const url = new URL(`${REVIEWS_BASE}/${accountName}/${locationId}/reviews`);
+    const url = new URL(`${REVIEWS_BASE}/${locationId}/reviews`);
     if (opts.pageToken) url.searchParams.set("pageToken", opts.pageToken);
     if (opts.pageSize) url.searchParams.set("pageSize", String(opts.pageSize));
-    const res = await this.request<
-      Partial<Omit<ListReviewsResponse, "reviews">> & { reviews?: RawGoogleReview[] }
-    >("GET", url);
+    const res = await this.request<{ reviews?: RawReviewV1alpha[]; totalSize?: number; nextPageToken?: string }>("GET", url);
     // Google omits `reviews` when the location has none.
-    return { ...res, reviews: (res.reviews ?? []).map(mapReview) };
+    return {
+      reviews: (res.reviews ?? []).map((r) => mapReviewV1alpha(r, accountName)),
+      ...(res.totalSize === undefined ? {} : { totalReviewCount: res.totalSize }),
+      ...(res.nextPageToken ? { nextPageToken: res.nextPageToken } : {}),
+    };
   }
 
   async fetchDailyMetrics(
@@ -482,31 +490,23 @@ export class LiveGoogleClient implements GoogleClient {
   }
 
   async getReview(reviewName: string): Promise<GoogleReview> {
-    checkReviewName(reviewName);
-    return mapReview(
-      await this.request<RawGoogleReview>("GET", new URL(`${REVIEWS_BASE}/${reviewName}`)),
-    );
+    const raw = await this.request<RawReviewV1alpha>("GET", reviewUrl(reviewName));
+    return mapReviewV1alpha(raw, parseReviewName(reviewName)!.accountName);
   }
 
   async updateReply(reviewName: string, comment: string) {
-    checkReviewName(reviewName);
-    return this.request<{ comment: string; updateTime: string }>(
-      "PUT",
-      new URL(`${REVIEWS_BASE}/${reviewName}/reply`),
-      { comment },
-    );
+    return this.request<{ comment: string; updateTime: string }>("PATCH", reviewUrl(reviewName, "/reply"), { comment });
   }
 
   async deleteReply(reviewName: string): Promise<void> {
-    checkReviewName(reviewName);
-    await this.request<unknown>("DELETE", new URL(`${REVIEWS_BASE}/${reviewName}/reply`));
+    await this.request<unknown>("DELETE", reviewUrl(reviewName, "/reply"));
   }
 
   async createLocalPost(parent: string, post: GoogleLocalPost): Promise<GoogleLocalPost> {
     checkLocationParent(parent);
     return this.request<GoogleLocalPost>(
       "POST",
-      new URL(`${REVIEWS_BASE}/${parent}/localPosts`),
+      new URL(`${V4_BASE}/${parent}/localPosts`),
       post,
     );
   }
@@ -518,14 +518,14 @@ export class LiveGoogleClient implements GoogleClient {
   ): Promise<GoogleLocalPost> {
     checkPostName(postName);
     if (updateMask.length === 0) throw new CoreError("INVALID_INPUT", "updateMask is required");
-    const url = new URL(`${REVIEWS_BASE}/${postName}`);
+    const url = new URL(`${V4_BASE}/${postName}`);
     url.searchParams.set("updateMask", updateMask.join(","));
     return this.request<GoogleLocalPost>("PATCH", url, patch);
   }
 
   async deleteLocalPost(postName: string): Promise<void> {
     checkPostName(postName);
-    await this.request<unknown>("DELETE", new URL(`${REVIEWS_BASE}/${postName}`));
+    await this.request<unknown>("DELETE", new URL(`${V4_BASE}/${postName}`));
   }
 
   async listLocalPosts(
@@ -533,7 +533,7 @@ export class LiveGoogleClient implements GoogleClient {
     opts: { pageToken?: string; pageSize?: number } = {},
   ): Promise<ListLocalPostsResponse> {
     checkLocationParent(parent);
-    const url = new URL(`${REVIEWS_BASE}/${parent}/localPosts`);
+    const url = new URL(`${V4_BASE}/${parent}/localPosts`);
     if (opts.pageToken) url.searchParams.set("pageToken", opts.pageToken);
     if (opts.pageSize) url.searchParams.set("pageSize", String(opts.pageSize));
     const res = await this.request<Partial<ListLocalPostsResponse>>("GET", url);
@@ -558,7 +558,7 @@ export class LiveGoogleClient implements GoogleClient {
     opts: { pageToken?: string; pageSize?: number },
   ): Promise<ListMediaResponse> {
     checkLocationParent(parent);
-    const url = new URL(`${REVIEWS_BASE}/${parent}/${path}`);
+    const url = new URL(`${V4_BASE}/${parent}/${path}`);
     if (opts.pageToken) url.searchParams.set("pageToken", opts.pageToken);
     if (opts.pageSize) url.searchParams.set("pageSize", String(opts.pageSize));
     const res = await this.request<Partial<ListMediaResponse>>("GET", url);
@@ -576,7 +576,7 @@ export class LiveGoogleClient implements GoogleClient {
 
   async createMedia(parent: string, item: GoogleMediaItem): Promise<GoogleMediaItem> {
     checkLocationParent(parent);
-    return this.request<GoogleMediaItem>("POST", new URL(`${REVIEWS_BASE}/${parent}/media`), item);
+    return this.request<GoogleMediaItem>("POST", new URL(`${V4_BASE}/${parent}/media`), item);
   }
 
   async startMediaUpload(parent: string): Promise<GoogleMediaDataRef> {
@@ -584,7 +584,7 @@ export class LiveGoogleClient implements GoogleClient {
     // v4 media.startUpload: POST .../media:startUpload with an empty request body.
     const ref = await this.request<Partial<GoogleMediaDataRef> | null>(
       "POST",
-      new URL(`${REVIEWS_BASE}/${parent}/media:startUpload`),
+      new URL(`${V4_BASE}/${parent}/media:startUpload`),
     );
     if (!ref?.resourceName) throw new Error("Google returned no upload reference");
     return { resourceName: ref.resourceName };
@@ -611,7 +611,7 @@ export class LiveGoogleClient implements GoogleClient {
 
   async deleteMedia(mediaName: string): Promise<void> {
     checkMediaName(mediaName);
-    await this.request<unknown>("DELETE", new URL(`${REVIEWS_BASE}/${mediaName}`));
+    await this.request<unknown>("DELETE", new URL(`${V4_BASE}/${mediaName}`));
   }
 
   async getNotificationSetting(accountName: string): Promise<GoogleNotificationSetting> {
@@ -714,7 +714,7 @@ export class LiveGoogleClient implements GoogleClient {
     checkFoodMenusName(name);
     const res = await this.request<Partial<GoogleFoodMenus>>(
       "GET",
-      new URL(`${REVIEWS_BASE}/${name}`),
+      new URL(`${V4_BASE}/${name}`),
     );
     return { name, menus: res.menus ?? [] };
   }
@@ -722,7 +722,7 @@ export class LiveGoogleClient implements GoogleClient {
   async updateFoodMenus(foodMenus: GoogleFoodMenus, updateMask: string[]): Promise<GoogleFoodMenus> {
     checkFoodMenusName(foodMenus.name);
     if (updateMask.length === 0) throw new CoreError("INVALID_INPUT", "updateMask is required");
-    const url = new URL(`${REVIEWS_BASE}/${foodMenus.name}`);
+    const url = new URL(`${V4_BASE}/${foodMenus.name}`);
     url.searchParams.set("updateMask", updateMask.join(","));
     const res = await this.request<Partial<GoogleFoodMenus>>("PATCH", url, foodMenus);
     return { name: foodMenus.name, menus: res.menus ?? [] };

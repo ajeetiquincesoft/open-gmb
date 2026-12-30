@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { detectGoogleSuggestion } from "../profile/watch";
 import { DAILY_METRICS } from "./client";
-import { LiveGoogleClient } from "./live-client";
+import type { RawGoogleReview } from "./client";
+import { LiveGoogleClient, REVIEWS_BASE } from "./live-client";
+import { mapStarRating } from "./reviews";
 
 /**
  * Responses recorded from the real Business Profile APIs on 2026-10-18 (read-only go-live), with
@@ -58,8 +60,21 @@ describe("LiveGoogleClient against recorded live responses", () => {
   });
 
   it("reviews: rating-only reviews have no comment; replies carry Google's moderation state", async () => {
-    const { client } = replay();
+    // Recorded from v4.9 before the move to the Reviews API, so convert it to the documented v1alpha shape (not a v1alpha recording).
+    const old = (rec("reviews-list").body as { reviews: RawGoogleReview[] }).reviews;
+    const reviews = old.map(({ starRating, reviewer, name, ...rest }) => ({
+      ...rest,
+      name: name.replace(/^accounts\/[^/]+\//, ""),
+      starRating: mapStarRating(starRating),
+      reviewer: { displayName: reviewer?.displayName, profilePhotoUri: reviewer?.profilePhotoUrl },
+    }));
+    const fetch = (async (input: string | URL | Request) => {
+      expect(String(input)).toBe(`${REVIEWS_BASE}/${LOCATION}/reviews`);
+      return new Response(JSON.stringify({ reviews, totalSize: reviews.length }));
+    }) as typeof globalThis.fetch;
+    const client = new LiveGoogleClient({ getAccessToken: async () => "tok", fetch });
     const r = await client.listReviews(ACCOUNT, LOCATION);
+    expect(r.reviews.map((x) => [x.name, x.starRating])).toEqual(old.map((x) => [x.name, mapStarRating(x.starRating)]));
     expect(r.reviews).toHaveLength(12);
     expect(r.reviews.filter((x) => !x.comment)).toHaveLength(1);
     const states = new Set(r.reviews.map((x) => x.reviewReply?.reviewReplyState));

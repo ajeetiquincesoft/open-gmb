@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createDb, organizations } from "@opengmb/db";
 import type { GoogleLocalPost } from "./client";
 import { GoogleApiError } from "./errors";
-import { LiveGoogleClient, REVIEWS_BASE } from "./live-client";
+import { LiveGoogleClient, V4_BASE } from "./live-client";
 import { MockGoogleClient } from "./mock-client";
 import { ThrottledGoogleClient } from "./throttled-client";
 
@@ -67,7 +67,7 @@ describe("LiveGoogleClient local posts (fake fetch, no network)", () => {
       ["DELETE", `/v4/${name}`],
       ["GET", `/v4/${PARENT}/localPosts`],
     ]);
-    expect(REVIEWS_BASE).toBe("https://mybusiness.googleapis.com/v4");
+    expect(V4_BASE).toBe("https://mybusiness.googleapis.com/v4");
     expect(JSON.parse(String(seen[0]!.init.body))).toEqual(post);
     expect(seen[1]!.url.searchParams.get("updateMask")).toBe("summary,callToAction");
     expect([

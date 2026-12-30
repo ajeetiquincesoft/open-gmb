@@ -5,6 +5,9 @@ import { aiBlockText } from "./ai-block-text";
 
 const hi: Messages = {
   common: {
+    legal: "कानूनी",
+    privacy: "गोपनीयता नीति",
+    terms: "सेवा की शर्तें",
     or: "या",
     saving: "सहेजा जा रहा है…",
     saved: "सहेजा गया।",

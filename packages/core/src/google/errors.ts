@@ -129,6 +129,24 @@ export function isGoogleNotFound(e: unknown, depth = 0): boolean {
 }
 
 /**
+ * The Google API this call needs is not enabled in the server's own Google Cloud project (403 with reason SERVICE_DISABLED, or the
+ * legacy accessNotConfigured). Nothing about the location or connection is wrong; only enabling the API helps.
+ */
+export function isGoogleApiDisabled(e: unknown, depth = 0): boolean {
+  if (!e || typeof e !== "object" || depth > 3) return false;
+  if (e instanceof GoogleApiError) {
+    if (e.status !== 403) return false;
+    const err = (e.body as { error?: { details?: unknown; errors?: unknown } } | null)?.error;
+    return [err?.details, err?.errors].some(
+      (list) =>
+        Array.isArray(list) &&
+        list.some((d: { reason?: unknown } | null) => d?.reason === "SERVICE_DISABLED" || d?.reason === "accessNotConfigured"),
+    );
+  }
+  return isGoogleApiDisabled((e as { cause?: unknown }).cause, depth + 1);
+}
+
+/**
  * OPS3 for scheduled per-location reads: why retrying a Google error cannot help, or null when the error is something else
  * (500, 403, rate limit, a bug) and the job must keep failing loudly. Returns a code only, never the error text.
  */

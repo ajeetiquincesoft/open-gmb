@@ -79,6 +79,7 @@ const CODES: Record<string, Row> = {
   google_access_lost: row("accessLost", "reconnect_google"),
   google_location_not_found: row("profileNotFound", "relink_location"),
   google_fetch_failed: row("fetchFailed", "retry"),
+  google_api_disabled: row("apiDisabled", "retry"),
   invalid_payload: row("badPayload", "retry"),
   upload_expired: row("uploadExpired", "retry"),
   cancelled: row("cancelled", null),
